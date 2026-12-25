@@ -11,10 +11,18 @@ jobs:
         with:
           persist-credentials: false
       - run: |
-          export HOMEBREW_NO_AUTO_UPDATE=1
-          command -v xcodegen || brew install xcodegen
-          xcodegen generate
+          curl -fsSL https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o /tmp/xg.zip
+          echo '85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  /tmp/xg.zip' | shasum -a 256 -c -
+          unzip -q /tmp/xg.zip -d /tmp
+          /tmp/xcodegen/bin/xcodegen generate
+      - name: Compilar iPhone y iPad
+        run: |
           xcodebuild -scheme RosaFondos -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO -quiet build
+      - name: Verificar el par JPEG y MOV
+        run: |
+          swiftc -parse-as-library -target x86_64-apple-macosx14.0 App/LiveMaker.swift Tests/Check.swift -o App/Check
+          App/Check
+          rm App/Check
       - uses: actions/upload-artifact@v4
         with:
           name: RosaFondos-Xcode
@@ -22,4 +30,5 @@ jobs:
             App/
             RosaFondos.xcodeproj/
             README.md
+            Timing-LICENSE.txt
             project.yml

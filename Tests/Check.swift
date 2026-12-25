@@ -1,0 +1,56 @@
+import AVFoundation
+import Foundation
+import ImageIO
+
+@main struct Check {
+    static func main() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appendingPathComponent("test.mov")
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 640, AVVideoHeightKey: 480
+        ])
+        let writer = try AVAssetWriter(outputURL: source, fileType: .mov)
+        let adapter = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input,
+            sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferWidthKey as String: 640, kCVPixelBufferHeightKey as String: 480])
+        writer.add(input)
+        precondition(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+        for i in 0..<60 {
+            while !input.isReadyForMoreMediaData {
+                precondition(writer.status == .writing)
+                try await Task.sleep(nanoseconds: 1_000_000)
+            }
+            var buffer: CVPixelBuffer?
+            CVPixelBufferPoolCreatePixelBuffer(nil, adapter.pixelBufferPool!, &buffer)
+            let pixel = buffer!
+            CVPixelBufferLockBaseAddress(pixel, [])
+            memset(CVPixelBufferGetBaseAddress(pixel)!, Int32(4*i), CVPixelBufferGetBytesPerRow(pixel)*480)
+            CVPixelBufferUnlockBaseAddress(pixel, [])
+            precondition(adapter.append(pixel, withPresentationTime: CMTime(value: Int64(i), timescale: 30)))
+        }
+        input.markAsFinished()
+        await writer.finishWriting()
+        precondition(writer.status == .completed)
+        let photo = dir.appendingPathComponent("photo.jpg")
+        let movie = dir.appendingPathComponent("paired.mov")
+        try await LiveMaker.render(source: source, start: 0.25, seconds: 1.05,
+            size: CGSize(width: 1080, height: 2340), anchor: 0.5, stillOnly: false, photo: photo, movie: movie)
+        let output = AVURLAsset(url: movie)
+        let meta = try await output.loadTracks(withMediaType: .metadata)
+        let video = try await output.loadTracks(withMediaType: .video)
+        let duration = try await output.load(.duration)
+        precondition(meta.count == 2 && video.count == 1 && abs(duration.seconds - 1.05) < 0.02)
+        let src = CGImageSourceCreateWithURL(photo as CFURL, nil)!
+        let properties = CGImageSourceCopyPropertiesAtIndex(src, 0, nil)! as NSDictionary
+        let maker = properties[kCGImagePropertyMakerAppleDictionary] as? NSDictionary
+        let id = maker?["17"] as? String
+        let tags = try await output.load(.metadata)
+        let identifier = tags.first { $0.identifier == .quickTimeMetadataContentIdentifier }
+        let movieID = try await identifier?.load(.stringValue)
+        precondition(id != nil && id == movieID)
+        print("Live Photo con identificador compartido y dos pistas de metadatos.")
+    }
+}

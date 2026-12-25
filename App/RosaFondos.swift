@@ -75,7 +75,7 @@ struct Editor: View {
     @State private var busy = false
     @State private var message = ""
     @State private var help = false
-    private var length: Double { min(duration, 3) }
+    private var length: Double { min(duration, 1.05) }
     private let pink = Color(red: 0.78, green: 0.13, blue: 0.39)
     var body: some View {
         NavigationStack {
@@ -129,7 +129,7 @@ struct Editor: View {
                         Button { export(url, still: false) } label: {
                             Label("Guardar Live Photo", systemImage: "livephoto").frame(maxWidth: .infinity)
                         }.buttonStyle(.borderedProminent).controlSize(.large)
-                        Button("Guardar solo el fotograma central") { export(url, still: true) }
+                        Button("Guardar solo la portada") { export(url, still: true) }
                     }
                     DisclosureGroup("Cómo usar el fondo", isExpanded: $help) {
                         Text("En Ajustes → Fondo de pantalla, añade un fondo desde Fotos. Elige la Live Photo y activa el movimiento si está disponible. Se anima al despertar la pantalla bloqueada. Apple decide qué clips son compatibles. Si no aparece la opción, prueba con un movimiento más suave o elige la imagen fija.")

@@ -2,7 +2,7 @@ import AVFoundation
 import Photos
 import ImageIO
 import UniformTypeIdentifiers
-import UIKit
+import Foundation
 
 struct ConversionError: LocalizedError {
     let errorDescription: String?
@@ -16,25 +16,44 @@ enum LiveMaker {
         guard permission == .authorized || permission == .limited else {
             throw ConversionError("Permite añadir fotos en Ajustes para guardar tu fondo.")
         }
-        let asset = AVURLAsset(url: source)
-        guard let track = try await asset.loadTracks(withMediaType: .video).first else {
-            throw ConversionError("No hay una pista de video utilizable.")
-        }
-        let duration = try await asset.load(.duration).seconds
-        let length = min(seconds, duration - start)
-        guard length.isFinite, length >= 0.5 else {
-            throw ConversionError("Elige un video de al menos medio segundo.")
-        }
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let photo = dir.appendingPathComponent("Rosa.jpg")
         let movie = dir.appendingPathComponent("Rosa.mov")
+        try await render(source: source, start: start, seconds: seconds, size: size,
+                         anchor: anchor, stillOnly: stillOnly, photo: photo, movie: movie)
+        try await PHPhotoLibrary.shared().performChanges {
+            let request = PHAssetCreationRequest.forAsset()
+            request.addResource(with: .photo, fileURL: photo, options: nil)
+            if !stillOnly { request.addResource(with: .pairedVideo, fileURL: movie, options: nil) }
+        }
+    }
+
+    static func render(source: URL, start: Double, seconds: Double, size: CGSize,
+                       anchor: CGFloat, stillOnly: Bool, photo: URL, movie: URL) async throws {
+        let original = AVURLAsset(url: source)
+        guard let input = try await original.loadTracks(withMediaType: .video).first else {
+            throw ConversionError("No hay una pista de video utilizable.")
+        }
+        let duration = try await original.load(.duration).seconds
+        let length = min(seconds, duration - start)
+        guard length.isFinite, length >= 0.5 else {
+            throw ConversionError("Elige un video de al menos medio segundo.")
+        }
         let identifier = UUID().uuidString
         let time = CMTime(seconds: start, preferredTimescale: 600)
-        let range = CMTimeRange(start: time, duration: CMTime(seconds: length, preferredTimescale: 600))
-        let natural = try await track.load(.naturalSize)
-        let orientation = try await track.load(.preferredTransform)
+        // Normaliza el segmento para las pistas temporales de la Live Photo.
+        let asset = AVMutableComposition()
+        guard let track = asset.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
+            throw ConversionError("No se pudo preparar el fragmento.")
+        }
+        let segment = CMTimeRange(start: time, duration: CMTime(seconds: length, preferredTimescale: 600))
+        try track.insertTimeRange(segment, of: input, at: .zero)
+        let range = CMTimeRange(start: .zero, duration: CMTime(value: 630, timescale: 600))
+        track.scaleTimeRange(CMTimeRange(start: .zero, duration: segment.duration), toDuration: range.duration)
+        let natural = try await input.load(.naturalSize)
+        let orientation = try await input.load(.preferredTransform)
         let rect = CGRect(origin: .zero, size: natural).applying(orientation).standardized
         let scale = max(size.width / rect.width, size.height / rect.height)
         let transform = orientation
@@ -45,18 +64,18 @@ enum LiveMaker {
         let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
         layer.setTransform(transform, at: .zero)
         let instruction = AVMutableVideoCompositionInstruction()
-        instruction.timeRange = CMTimeRange(start: .zero, duration: asset.duration)
+        instruction.timeRange = range
         instruction.layerInstructions = [layer]
         let composition = AVMutableVideoComposition()
         composition.instructions = [instruction]
         composition.renderSize = size
-        composition.frameDuration = CMTime(value: 1, timescale: 30)
+        composition.frameDuration = CMTime(value: 1, timescale: 60)
         let generator = AVAssetImageGenerator(asset: asset)
         generator.videoComposition = composition
         generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = .zero
-        let middle = CMTime(value: Int64(floor(length * 15)), timescale: 30)
-        let frame = try await generator.image(at: time + middle).image
+        let middle = CMTime(value: 300, timescale: 600)
+        let frame = try await generator.image(at: middle).image
         guard let dest = CGImageDestinationCreateWithURL(photo as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else {
             throw ConversionError("No se pudo crear la imagen.")
         }
@@ -65,18 +84,12 @@ enum LiveMaker {
         CGImageDestinationAddImage(dest, frame, properties as CFDictionary)
         guard CGImageDestinationFinalize(dest) else { throw ConversionError("No se pudo guardar la imagen.") }
         if !stillOnly {
-            try await encode(asset, track, range, composition, movie, identifier, middle)
-        }
-        try await PHPhotoLibrary.shared().performChanges {
-            let request = PHAssetCreationRequest.forAsset()
-            request.addResource(with: .photo, fileURL: photo, options: nil)
-            if !stillOnly { request.addResource(with: .pairedVideo, fileURL: movie, options: nil) }
+            try await encode(asset, track, range, composition, movie, identifier)
         }
     }
 
     private static func encode(_ asset: AVAsset, _ track: AVAssetTrack, _ range: CMTimeRange,
-                               _ composition: AVVideoComposition, _ url: URL, _ identifier: String,
-                               _ middle: CMTime) async throws {
+                               _ composition: AVVideoComposition, _ url: URL, _ identifier: String) async throws {
         let reader = try AVAssetReader(asset: asset)
         reader.timeRange = range
         let output = AVAssetReaderVideoCompositionOutput(videoTracks: [track],
@@ -94,57 +107,62 @@ enum LiveMaker {
             AVVideoHeightKey: Int(composition.renderSize.height),
             AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 12000000]
         ])
-        let key = "mdta/com.apple.quicktime.still-image-time"
-        let spec: [String: Any] = [
-            kCMMetadataFormatDescriptionMetadataSpecificationKey_Identifier as String: key,
-            kCMMetadataFormatDescriptionMetadataSpecificationKey_DataType as String: kCMMetadataBaseDataType_SInt8
-        ]
-        var format: CMFormatDescription?
-        guard CMMetadataFormatDescriptionCreateWithMetadataSpecifications(
-            allocator: kCFAllocatorDefault, metadataType: kCMMetadataFormatType_Boxed,
-            metadataSpecifications: [spec] as CFArray, formatDescriptionOut: &format) == noErr else {
-            throw ConversionError("No se pudo preparar la Live Photo.")
-        }
-        let metadata = AVAssetWriterInput(mediaType: .metadata, outputSettings: nil, sourceFormatHint: format)
-        let adapter = AVAssetWriterInputMetadataAdaptor(assetWriterInput: metadata)
-        guard reader.canAdd(output), writer.canAdd(video), writer.canAdd(metadata) else {
-            throw ConversionError("Prueba con un video en formato MOV o MP4.")
+        guard let timingURL = Bundle.main.url(forResource: "RosaTiming", withExtension: "mov"),
+              reader.canAdd(output), writer.canAdd(video) else {
+            throw ConversionError("Faltan los datos de movimiento.")
         }
         reader.add(output)
         writer.add(video)
-        writer.add(metadata)
-        guard writer.startWriting(), reader.startReading() else {
-            throw writer.error ?? reader.error ?? ConversionError("No se pudo iniciar la conversión.")
-        }
-        writer.startSession(atSourceTime: range.start)
-        let marker = AVMutableMetadataItem()
-        marker.identifier = AVMetadataIdentifier(rawValue: key)
-        marker.dataType = kCMMetadataBaseDataType_SInt8 as String
-        marker.value = NSNumber(value: Int8(0))
-        let group = AVTimedMetadataGroup(items: [marker], timeRange: CMTimeRange(
-            start: range.start + middle, duration: composition.frameDuration))
-        guard adapter.append(group) else {
-            writer.cancelWriting()
-            throw ConversionError("No se pudo marcar el fotograma de portada.")
-        }
-        metadata.markAsFinished()
-        var count = 0
-        while let sample = output.copyNextSampleBuffer() {
-            let deadline = Date().addingTimeInterval(15)
-            while !video.isReadyForMoreMediaData {
-                guard writer.status == .writing, Date() < deadline else {
-                    throw writer.error ?? ConversionError("El codificador dejó de responder.")
-                }
-                try await Task.sleep(nanoseconds: 5_000_000)
+        // El recurso solo contiene metadatos temporales, sin imagen ni sonido.
+        let timing = AVURLAsset(url: timingURL)
+        let timingReader = try AVAssetReader(asset: timing)
+        let tracks = try await timing.loadTracks(withMediaType: .metadata)
+        guard tracks.count == 2 else { throw ConversionError("Metadatos incompletos.") }
+        var streams: [(AVAssetReaderOutput, AVAssetWriterInput)] = [(output, video)]
+        for item in tracks {
+            let source = AVAssetReaderTrackOutput(track: item, outputSettings: nil)
+            let formats = try await item.load(.formatDescriptions)
+            let sink = AVAssetWriterInput(mediaType: .metadata, outputSettings: nil, sourceFormatHint: formats.first)
+            guard timingReader.canAdd(source), writer.canAdd(sink) else {
+                throw ConversionError("No se pudo añadir el movimiento.")
             }
-            guard video.append(sample) else { throw writer.error ?? ConversionError("Error al codificar el video.") }
-            count += 1
+            timingReader.add(source)
+            writer.add(sink)
+            streams.append((source, sink))
         }
-        guard reader.status == .completed, count > 0 else {
+        guard writer.startWriting(), reader.startReading(), timingReader.startReading() else {
+            throw writer.error ?? reader.error ?? timingReader.error ?? ConversionError("No se pudo iniciar la conversión.")
+        }
+        writer.startSession(atSourceTime: .zero)
+        var active = Set(streams.indices)
+        var counts = Array(repeating: 0, count: streams.count)
+        var deadline = Date().addingTimeInterval(20)
+        while !active.isEmpty {
+            guard writer.status == .writing, Date() < deadline else {
+                throw writer.error ?? ConversionError("El codificador dejó de responder.")
+            }
+            var progressed = false
+            for i in streams.indices where active.contains(i) {
+                let (source, sink) = streams[i]
+                guard sink.isReadyForMoreMediaData else { continue }
+                if let sample = source.copyNextSampleBuffer() {
+                    guard sink.append(sample) else {
+                        throw writer.error ?? ConversionError("No se pudo codificar el movimiento.")
+                    }
+                    counts[i] += 1
+                } else {
+                    sink.markAsFinished()
+                    active.remove(i)
+                }
+                progressed = true
+            }
+            if progressed { deadline = Date().addingTimeInterval(20) }
+            else { try await Task.sleep(nanoseconds: 5_000_000) }
+        }
+        guard reader.status == .completed, timingReader.status == .completed, !counts.contains(0) else {
             writer.cancelWriting()
-            throw reader.error ?? ConversionError("No se pudo leer el fragmento.")
+            throw reader.error ?? timingReader.error ?? ConversionError("No se pudo leer el fragmento.")
         }
-        video.markAsFinished()
         writer.endSession(atSourceTime: range.end)
         await writer.finishWriting()
         guard writer.status == .completed else {

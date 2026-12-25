@@ -1,6 +1,6 @@
 # Rosa Fondos
 
-App SwiftUI para iPhone y iPad con iOS o iPadOS 17 en adelante. Procesa en el dispositivo el video elegido con el selector de Fotos. Permite seleccionar hasta tres segundos, ajustar el encuadre, previsualizar y guardar una Live Photo sin sonido o el fotograma central. El video original se conserva intacto.
+App SwiftUI para iPhone y iPad con iOS o iPadOS 17 en adelante. Procesa en el dispositivo el video elegido con el selector de Fotos. Permite seleccionar hasta 1,05 segundos, ajustar el encuadre, previsualizar y guardar una Live Photo sin sonido o la portada. El video original se conserva intacto.
 
 ## Instalación
 
@@ -17,3 +17,5 @@ La animación se reproduce al despertar la pantalla bloqueada en dispositivos co
 ## Prueba en dispositivo
 
 Comprueba un video horizontal y uno vertical, un clip corto y otro de más de tres segundos. Verifica el inicio elegido, la portada, el encuadre, la reproducción en Fotos y si aparece el botón de movimiento al elegir el fondo. Deniega el permiso para añadir fotos y comprueba que la app explica cómo activarlo.
+
+RosaTiming.mov contiene solo pistas de metadatos de [apple-video-to-livephotos](https://github.com/tmfadhlul/apple-video-to-livephotos), bajo licencia MIT. Ver Timing-LICENSE.txt. La app genera sus propios fotogramas y un identificador nuevo para cada par.
