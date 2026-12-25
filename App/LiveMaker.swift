@@ -132,6 +132,8 @@ enum LiveMaker {
             throw ConversionError("Faltan los datos de movimiento.")
         }
         reader.add(output)
+        let pixels = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: video,
+                                                          sourcePixelBufferAttributes: nil)
         writer.add(video)
         // El recurso solo contiene metadatos temporales, sin imagen ni sonido.
         let timing = AVURLAsset(url: timingURL)
@@ -159,6 +161,10 @@ enum LiveMaker {
             throw writer.error ?? reader.error ?? timingReader.error ?? ConversionError("No se pudo iniciar la conversión.")
         }
         writer.startSession(atSourceTime: .zero)
+        // El lector puede entregar menos fotogramas que los solicitados.
+        // Muestreamos por tiempo y conservamos únicamente dos imágenes en memoria.
+        var nextFrame = output.copyNextSampleBuffer()
+        var currentFrame: CVPixelBuffer?
         var active = Set(streams.indices)
         var counts = Array(repeating: 0, count: streams.count)
         var deadline = Date().addingTimeInterval(20)
@@ -170,7 +176,22 @@ enum LiveMaker {
             for i in streams.indices where active.contains(i) {
                 let (source, sink) = streams[i]
                 guard sink.isReadyForMoreMediaData else { continue }
-                if let sample = source.copyNextSampleBuffer() {
+                if i == 0 {
+                    let pts = CMTime(value: Int64(counts[0] * 10), timescale: 600)
+                    while let next = nextFrame, currentFrame == nil || CMSampleBufferGetPresentationTimeStamp(next) <= pts {
+                        if let pixel = CMSampleBufferGetImageBuffer(next) { currentFrame = pixel }
+                        nextFrame = output.copyNextSampleBuffer()
+                    }
+                    guard let frame = currentFrame, pixels.append(frame, withPresentationTime: pts) else {
+                        throw reader.error ?? writer.error ?? ConversionError("No se pudo preparar el video a 60 fps.")
+                    }
+                    counts[0] += 1
+                    if counts[0] == 120 {
+                        while output.copyNextSampleBuffer() != nil {}
+                        sink.markAsFinished()
+                        active.remove(i)
+                    }
+                } else if let sample = source.copyNextSampleBuffer() {
                     guard sink.append(sample) else {
                         throw writer.error ?? ConversionError("No se pudo codificar el movimiento.")
                     }

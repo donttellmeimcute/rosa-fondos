@@ -47,10 +47,10 @@ import ImageIO
         let rate = try await video[0].load(.nominalFrameRate)
         let scale = try await video[0].load(.naturalTimeScale)
         precondition(CMFormatDescriptionGetMediaSubType(formats[0]) == kCMVideoCodecType_HEVC)
-        precondition(abs(rate - 60) < 0.01 && scale == 600)
+        precondition(abs(rate - 60) < 0.01 && scale == 600, "fps \(rate), timescale \(scale)")
         for track in meta {
             let refs = try await track.loadAssociatedTracks(ofType: .metadataReferent)
-            precondition(refs.contains { $0.trackID == video[0].trackID })
+            precondition(refs.contains { $0.trackID == video[0].trackID }, "Falta referencia de \(track.trackID) a video")
         }
         var counts = [Int]()
         for track in video + meta {
