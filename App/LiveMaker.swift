@@ -183,6 +183,7 @@ enum LiveMaker {
             streams.append((source, sink))
         }
         guard let stillStream else { throw ConversionError("Falta la marca de foto clave.") }
+        let markerWriter = AVAssetWriterInputMetadataAdaptor(assetWriterInput: streams[stillStream].1)
         guard writer.startWriting(), reader.startReading(), timingReader.startReading() else {
             throw writer.error ?? reader.error ?? timingReader.error ?? ConversionError("No se pudo iniciar la conversión.")
         }
@@ -220,19 +221,18 @@ enum LiveMaker {
                 } else if let sample = source.copyNextSampleBuffer() {
                     // Los segmentos vacíos de la plantilla no son fotogramas.
                     if CMSampleBufferGetTotalSampleSize(sample) == 0 { continue }
-                    var timed = sample
+                    let appended: Bool
                     if i == stillStream {
-                        var info = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 600),
-                                                      presentationTimeStamp: CMTime(value: 300, timescale: 600),
-                                                      decodeTimeStamp: .invalid)
-                        var copy: CMSampleBuffer?
-                        let status = CMSampleBufferCreateCopyWithNewTiming(allocator: kCFAllocatorDefault,
-                            sampleBuffer: sample, sampleTimingEntryCount: 1, sampleTimingArray: &info,
-                            sampleBufferOut: &copy)
-                        guard status == noErr, let copy else { throw ConversionError("No se pudo ajustar la foto clave.") }
-                        timed = copy
+                        guard let original = AVTimedMetadataGroup(sampleBuffer: sample), !original.items.isEmpty else {
+                            throw ConversionError("No se pudo leer la marca de foto clave.")
+                        }
+                        let stamp = CMTimeRange(start: CMTime(value: 300, timescale: 600),
+                                                duration: CMTime(value: 1, timescale: 600))
+                        appended = markerWriter.append(AVTimedMetadataGroup(items: original.items, timeRange: stamp))
+                    } else {
+                        appended = sink.append(sample)
                     }
-                    guard sink.append(timed) else {
+                    guard appended else {
                         throw writer.error ?? ConversionError("No se pudo codificar el movimiento.")
                     }
                     counts[i] += CMSampleBufferGetNumSamples(sample)

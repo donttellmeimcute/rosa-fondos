@@ -52,6 +52,7 @@ import ImageIO
             let refs = try await track.loadAssociatedTracks(ofType: .metadataReferent)
             precondition(refs.contains { $0.trackID == video[0].trackID }, "Falta referencia de \(track.trackID) a video")
         }
+        var mapping = ""
         var marker = -1.0
         var counts = [Int]()
         for track in video + meta {
@@ -71,7 +72,13 @@ import ImageIO
                 }
             }
             precondition(reader.status == .completed)
-            if count == 1 { marker = first }
+            if count == 1 {
+                let segments = try await track.load(.segments)
+                let edits = segments.filter { !$0.isEmpty }
+                mapping = "PTS \(first) " + segments.map { "\($0.isEmpty) \($0.timeMapping.source.start.seconds) -> \($0.timeMapping.target.start.seconds) for \($0.timeMapping.target.duration.seconds)" }.joined(separator: ", ")
+                marker = edits.first?.timeMapping.target.start.seconds ?? first
+                print(mapping)
+            }
             counts.append(count)
         }
         precondition(counts[0] == 120 && counts.dropFirst().sorted() == [1,120], "Muestras reales \(counts)")
@@ -90,7 +97,7 @@ import ImageIO
         precondition(abs(levels[0] - levels[6]) < 10 && levels[2] - levels[0] > 70 &&
                      levels[3] - levels[6] > 55 && levels[3] > levels[4] && levels[4] > levels[5] &&
                      levels[5] > levels[6] && levels[7] - levels[6] > 40, "Movimiento insuficiente \(levels)")
-        precondition(abs(marker - 0.5) < 0.001, "Marca de foto incorrecta \(marker), niveles \(levels)")
+        precondition(abs(marker - 0.5) < 0.001, "Marca de foto incorrecta \(marker) \(mapping), niveles \(levels)")
         let src = CGImageSourceCreateWithURL(photo as CFURL, nil)!
         precondition(CGImageSourceGetType(src) as String? == "public.heic")
         let properties = CGImageSourceCopyPropertiesAtIndex(src, 0, nil)! as NSDictionary
