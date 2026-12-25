@@ -163,7 +163,10 @@ enum LiveMaker {
         let tracks = try await timing.loadTracks(withMediaType: .metadata)
         guard tracks.count == 2 else { throw ConversionError("Metadatos incompletos.") }
         var streams: [(AVAssetReaderOutput, AVAssetWriterInput)] = [(output, video)]
+        var stillStream: Int?
         for item in tracks {
+            let span = try await item.load(.timeRange)
+            if span.duration.seconds < 1 { stillStream = streams.count }
             let source = AVAssetReaderTrackOutput(track: item, outputSettings: nil)
             let formats = try await item.load(.formatDescriptions)
             let sink = AVAssetWriterInput(mediaType: .metadata, outputSettings: nil, sourceFormatHint: formats.first)
@@ -179,6 +182,7 @@ enum LiveMaker {
             sink.addTrackAssociation(withTrackOf: video, type: referent)
             streams.append((source, sink))
         }
+        guard let stillStream else { throw ConversionError("Falta la marca de foto clave.") }
         guard writer.startWriting(), reader.startReading(), timingReader.startReading() else {
             throw writer.error ?? reader.error ?? timingReader.error ?? ConversionError("No se pudo iniciar la conversión.")
         }
@@ -214,7 +218,21 @@ enum LiveMaker {
                         active.remove(i)
                     }
                 } else if let sample = source.copyNextSampleBuffer() {
-                    guard sink.append(sample) else {
+                    // Los segmentos vacíos de la plantilla no son fotogramas.
+                    if CMSampleBufferGetTotalSampleSize(sample) == 0 { continue }
+                    var timed = sample
+                    if i == stillStream {
+                        var info = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 600),
+                                                      presentationTimeStamp: CMTime(value: 300, timescale: 600),
+                                                      decodeTimeStamp: .invalid)
+                        var copy: CMSampleBuffer?
+                        let status = CMSampleBufferCreateCopyWithNewTiming(allocator: kCFAllocatorDefault,
+                            sampleBuffer: sample, sampleTimingEntryCount: 1, sampleTimingArray: &info,
+                            sampleBufferOut: &copy)
+                        guard status == noErr, let copy else { throw ConversionError("No se pudo ajustar la foto clave.") }
+                        timed = copy
+                    }
+                    guard sink.append(timed) else {
                         throw writer.error ?? ConversionError("No se pudo codificar el movimiento.")
                     }
                     counts[i] += CMSampleBufferGetNumSamples(sample)

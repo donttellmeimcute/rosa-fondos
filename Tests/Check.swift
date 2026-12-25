@@ -59,21 +59,22 @@ import ImageIO
             let samples = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
             reader.add(samples)
             precondition(reader.startReading())
+            var first = -1.0
             var count = 0
             while let sample = samples.copyNextSampleBuffer() {
                 if CMSampleBufferGetTotalSampleSize(sample) > 0 {
                     if track.mediaType == .metadata && count == 0 {
                         let t = CMSampleBufferGetPresentationTimeStamp(sample).seconds
-                        if t > 0 { marker = t }
+                        first = t
                     }
                     count += CMSampleBufferGetNumSamples(sample)
                 }
             }
             precondition(reader.status == .completed)
+            if count == 1 { marker = first }
             counts.append(count)
         }
         precondition(counts[0] == 120 && counts.dropFirst().sorted() == [1,120], "Muestras reales \(counts)")
-        precondition(abs(marker - 0.5) < 0.001, "Marca de foto incorrecta \(marker)")
         let decoder = AVAssetImageGenerator(asset: output)
         decoder.requestedTimeToleranceBefore = .zero
         decoder.requestedTimeToleranceAfter = .zero
@@ -89,6 +90,7 @@ import ImageIO
         precondition(abs(levels[0] - levels[6]) < 10 && levels[2] - levels[0] > 70 &&
                      levels[3] - levels[6] > 55 && levels[3] > levels[4] && levels[4] > levels[5] &&
                      levels[5] > levels[6] && levels[7] - levels[6] > 40, "Movimiento insuficiente \(levels)")
+        precondition(abs(marker - 0.5) < 0.001, "Marca de foto incorrecta \(marker), niveles \(levels)")
         let src = CGImageSourceCreateWithURL(photo as CFURL, nil)!
         precondition(CGImageSourceGetType(src) as String? == "public.heic")
         let properties = CGImageSourceCopyPropertiesAtIndex(src, 0, nil)! as NSDictionary
