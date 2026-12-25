@@ -34,10 +34,11 @@ import ImageIO
         input.markAsFinished()
         await writer.finishWriting()
         precondition(writer.status == .completed)
-        let photo = dir.appendingPathComponent("photo.heic")
-        let movie = dir.appendingPathComponent("paired.mov")
+        for boost in [false, true] {
+        let photo = dir.appendingPathComponent("photo-\(boost).heic")
+        let movie = dir.appendingPathComponent("paired-\(boost).mov")
         try await LiveMaker.render(source: source, start: 0.25, seconds: 1.05,
-            size: CGSize(width: 1080, height: 2340), anchor: 0.5, stillOnly: false, photo: photo, movie: movie)
+            size: CGSize(width: 1080, height: 2340), anchor: 0.5, stillOnly: false, photo: photo, movie: movie, boost: boost)
         let output = AVURLAsset(url: movie)
         let meta = try await output.loadTracks(withMediaType: .metadata)
         let video = try await output.loadTracks(withMediaType: .video)
@@ -86,7 +87,7 @@ import ImageIO
         decoder.requestedTimeToleranceBefore = .zero
         decoder.requestedTimeToleranceAfter = .zero
         var levels = [Int]()
-        for index in [0, 8, 15, 18, 22, 26, 30, 90] {
+        for index in [0, 6, 13, 15, 18, 22, 25, 90] {
             let frame = try await decoder.image(at: CMTime(value: Int64(index), timescale: 60)).image
             let ctx = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 1,
                                 space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!
@@ -94,10 +95,14 @@ import ImageIO
             levels.append(Int(ctx.data!.load(as: UInt8.self)))
         }
         print("Niveles decodificados", levels)
+        if boost {
         precondition(abs(levels[0] - levels[6]) < 10 && levels[2] - levels[0] > 70 &&
                      levels[3] - levels[6] > 55 && levels[3] > levels[4] && levels[4] > levels[5] &&
                      levels[5] > levels[6] && levels[7] - levels[6] > 40, "Movimiento insuficiente \(levels)")
-        precondition(abs(marker - 0.5) < 0.001, "Marca de foto incorrecta \(marker) \(mapping), niveles \(levels)")
+        } else {
+            precondition(levels[6] - levels[0] > 10 && levels[7] - levels[0] > 65, "Video sin avance \(levels)")
+        }
+        precondition(abs(marker - 250.0/600) < 0.001, "Marca de foto incorrecta \(marker) \(mapping), niveles \(levels)")
         let src = CGImageSourceCreateWithURL(photo as CFURL, nil)!
         precondition(CGImageSourceGetType(src) as String? == "public.heic")
         let properties = CGImageSourceCopyPropertiesAtIndex(src, 0, nil)! as NSDictionary
@@ -108,5 +113,6 @@ import ImageIO
         let movieID = try await identifier?.load(.stringValue)
         precondition(id != nil && id == movieID)
         print("Live Photo con identificador compartido y dos pistas de metadatos.")
+        }
     }
 }

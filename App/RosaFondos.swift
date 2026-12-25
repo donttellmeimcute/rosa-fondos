@@ -74,7 +74,8 @@ struct Editor: View {
     @State private var target: CanvasSize = UIDevice.current.userInterfaceIdiom == .pad ? .tablet : .phone
     @State private var busy = false
     @State private var message = ""
-    @State private var boost = true
+    @State private var boost = false
+    @State private var result: LiveOutput?
     @State private var help = false
     private var length: Double { min(duration, 2.0) }
     private let pink = Color(red: 0.78, green: 0.13, blue: 0.39)
@@ -82,6 +83,7 @@ struct Editor: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 20) {
+                    MotionSettings()
                     ZStack {
                         LinearGradient(colors: [.indigo, .pink, .orange], startPoint: .topLeading, endPoint: .bottomTrailing)
                         if url != nil {
@@ -128,7 +130,7 @@ struct Editor: View {
                             Button { preview() } label: { Label("Ver fragmento", systemImage: "play.fill") }
                         }
                         Toggle("Resaltar movimiento al despertar", isOn: $boost)
-                        Text(boost ? "La Live Photo empieza con una ida y vuelta rápida. Elige una escena con movimiento claro." : "La Live Photo reproduce el fragmento sin rebote.")
+                        Text(boost ? "La Live Photo empieza con una ida y vuelta rápida. Elige una escena con movimiento claro." : "Modo natural recomendado. Elige un video con movimiento desde el inicio.")
                             .font(.footnote).foregroundStyle(.secondary)
                         Button { export(url, still: false) } label: {
                             Label("Guardar Live Photo", systemImage: "livephoto").frame(maxWidth: .infinity)
@@ -154,6 +156,7 @@ struct Editor: View {
                 player.seek(to: CMTime(seconds: time, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
             }
         }.tint(pink)
+        .sheet(item: $result) { output in SavedPhoto(output: output) }
     }
     private func preview() {
         player.currentItem?.forwardPlaybackEndTime = CMTime(seconds: start+length, preferredTimescale: 600)
@@ -196,7 +199,7 @@ struct Editor: View {
         Task { @MainActor in
             defer { busy = false }
             do {
-                try await LiveMaker.save(source: source, start: start, seconds: length,
+                result = try await LiveMaker.save(source: source, start: start, seconds: length,
                                          size: target.pixels, anchor: anchor, stillOnly: still, boost: boost)
                 message = still ? "Imagen guardada en Fotos." : "Live Photo guardada en Fotos. Elige la copia nueva como fondo y activa Live. Bloquea y despierta la pantalla."
                 help = true

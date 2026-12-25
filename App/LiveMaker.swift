@@ -10,16 +10,24 @@ struct ConversionError: LocalizedError {
     init(_ message: String) { errorDescription = message }
 }
 
+final class LiveOutput: Identifiable {
+    let id = UUID()
+    let folder: URL
+    init(_ folder: URL) { self.folder = folder }
+    var files: [URL] { ["Rosa.heic", "Rosa.mov"].map { folder.appendingPathComponent($0) } }
+    deinit { try? FileManager.default.removeItem(at: folder) }
+}
+
 enum LiveMaker {
     static func save(source: URL, start: Double, seconds: Double, size: CGSize,
-                     anchor: CGFloat, stillOnly: Bool, boost: Bool) async throws {
+                     anchor: CGFloat, stillOnly: Bool, boost: Bool) async throws -> LiveOutput? {
         let permission = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard permission == .authorized || permission == .limited else {
             throw ConversionError("Permite añadir fotos en Ajustes para guardar tu fondo.")
         }
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
+        let result = LiveOutput(dir)
         let photo = dir.appendingPathComponent(stillOnly ? "Rosa.jpg" : "Rosa.heic")
         let movie = dir.appendingPathComponent("Rosa.mov")
         try await render(source: source, start: start, seconds: seconds, size: size,
@@ -29,10 +37,11 @@ enum LiveMaker {
             request.addResource(with: .photo, fileURL: photo, options: nil)
             if !stillOnly { request.addResource(with: .pairedVideo, fileURL: movie, options: nil) }
         }
+        return stillOnly ? nil : result
     }
 
     static func render(source: URL, start: Double, seconds: Double, size: CGSize,
-                       anchor: CGFloat, stillOnly: Bool, photo: URL, movie: URL, boost: Bool = true) async throws {
+                       anchor: CGFloat, stillOnly: Bool, photo: URL, movie: URL, boost: Bool = false) async throws {
         let original = AVURLAsset(url: source)
         guard let input = try await original.loadTracks(withMediaType: .video).first else {
             throw ConversionError("No hay una pista de video utilizable.")
@@ -52,23 +61,23 @@ enum LiveMaker {
         let segment = CMTimeRange(start: time, duration: CMTime(seconds: length, preferredTimescale: 600))
         let range = CMTimeRange(start: .zero, duration: CMTime(value: 1200, timescale: 600))
         if boost && !stillOnly {
-            // RosaTiming sitúa la foto clave en 0,5 s. Llegamos a ella de vuelta
+            // RosaTiming sitúa la foto clave en el fotograma 25. Llegamos a ella de vuelta
             // al primer fotograma y luego reproducimos el fragmento completo.
-            let quarter = CMTime(value: 150, timescale: 600)
+            let outward = CMTime(value: 130, timescale: 600)
             try track.insertTimeRange(segment, of: input, at: .zero)
-            track.scaleTimeRange(CMTimeRange(start: .zero, duration: segment.duration), toDuration: quarter)
+            track.scaleTimeRange(CMTimeRange(start: .zero, duration: segment.duration), toDuration: outward)
             // Cada corte ocupa un fotograma de salida. El lector decodifica
             // los cortes sin guardar en memoria una copia del clip completo.
-            for i in 0..<15 {
-                let offset = segment.duration.value * Int64(15 - i) / 16
-                let span = CMTime(value: segment.duration.value / 16, timescale: 600)
+            for i in 0..<12 {
+                let offset = segment.duration.value * Int64(12 - i) / 13
+                let span = CMTime(value: segment.duration.value / 13, timescale: 600)
                 let slice = CMTimeRange(start: time + CMTime(value: offset, timescale: 600), duration: span)
-                let at = CMTime(value: Int64(150 + 10 * i), timescale: 600)
+                let at = CMTime(value: Int64(130 + 10 * i), timescale: 600)
                 try track.insertTimeRange(slice, of: input, at: at)
                 track.scaleTimeRange(CMTimeRange(start: at, duration: span),
                                      toDuration: CMTime(value: 10, timescale: 600))
             }
-            let key = CMTime(value: 300, timescale: 600)
+            let key = CMTime(value: 250, timescale: 600)
             try track.insertTimeRange(segment, of: input, at: key)
             track.scaleTimeRange(CMTimeRange(start: key, duration: segment.duration), toDuration: range.duration - key)
         } else {
@@ -163,10 +172,7 @@ enum LiveMaker {
         let tracks = try await timing.loadTracks(withMediaType: .metadata)
         guard tracks.count == 2 else { throw ConversionError("Metadatos incompletos.") }
         var streams: [(AVAssetReaderOutput, AVAssetWriterInput)] = [(output, video)]
-        var stillStream: Int?
         for item in tracks {
-            let span = try await item.load(.timeRange)
-            if span.duration.seconds < 1 { stillStream = streams.count }
             let source = AVAssetReaderTrackOutput(track: item, outputSettings: nil)
             let formats = try await item.load(.formatDescriptions)
             let sink = AVAssetWriterInput(mediaType: .metadata, outputSettings: nil, sourceFormatHint: formats.first)
@@ -182,8 +188,6 @@ enum LiveMaker {
             sink.addTrackAssociation(withTrackOf: video, type: referent)
             streams.append((source, sink))
         }
-        guard let stillStream else { throw ConversionError("Falta la marca de foto clave.") }
-        let markerWriter = AVAssetWriterInputMetadataAdaptor(assetWriterInput: streams[stillStream].1)
         guard writer.startWriting(), reader.startReading(), timingReader.startReading() else {
             throw writer.error ?? reader.error ?? timingReader.error ?? ConversionError("No se pudo iniciar la conversión.")
         }
@@ -219,20 +223,8 @@ enum LiveMaker {
                         active.remove(i)
                     }
                 } else if let sample = source.copyNextSampleBuffer() {
-                    // Los segmentos vacíos de la plantilla no son fotogramas.
-                    if CMSampleBufferGetTotalSampleSize(sample) == 0 { continue }
-                    let appended: Bool
-                    if i == stillStream {
-                        guard let original = AVTimedMetadataGroup(sampleBuffer: sample), !original.items.isEmpty else {
-                            throw ConversionError("No se pudo leer la marca de foto clave.")
-                        }
-                        let stamp = CMTimeRange(start: CMTime(value: 300, timescale: 600),
-                                                duration: CMTime(value: 1, timescale: 600))
-                        appended = markerWriter.append(AVTimedMetadataGroup(items: original.items, timeRange: stamp))
-                    } else {
-                        appended = sink.append(sample)
-                    }
-                    guard appended else {
+                    // Conserva los segmentos vacíos y la transformación original.
+                    guard sink.append(sample) else {
                         throw writer.error ?? ConversionError("No se pudo codificar el movimiento.")
                     }
                     counts[i] += CMSampleBufferGetNumSamples(sample)
