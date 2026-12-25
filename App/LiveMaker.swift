@@ -174,7 +174,7 @@ enum LiveMaker {
                     guard sink.append(sample) else {
                         throw writer.error ?? ConversionError("No se pudo codificar el movimiento.")
                     }
-                    counts[i] += 1
+                    counts[i] += CMSampleBufferGetNumSamples(sample)
                 } else {
                     sink.markAsFinished()
                     active.remove(i)
@@ -184,9 +184,9 @@ enum LiveMaker {
             if progressed { deadline = Date().addingTimeInterval(20) }
             else { try await Task.sleep(nanoseconds: 5_000_000) }
         }
-        guard reader.status == .completed, timingReader.status == .completed, counts[0] == 120, counts.dropFirst().sorted() == [1, 120] else {
+        guard reader.status == .completed, timingReader.status == .completed, !counts.contains(0) else {
             writer.cancelWriting()
-            throw reader.error ?? timingReader.error ?? ConversionError("No se pudo leer el fragmento.")
+            throw reader.error ?? timingReader.error ?? ConversionError("No se pudo leer el fragmento. Muestras por pista \(counts).")
         }
         writer.endSession(atSourceTime: range.end)
         await writer.finishWriting()

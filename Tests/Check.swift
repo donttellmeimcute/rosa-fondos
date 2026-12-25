@@ -52,6 +52,22 @@ import ImageIO
             let refs = try await track.loadAssociatedTracks(ofType: .metadataReferent)
             precondition(refs.contains { $0.trackID == video[0].trackID })
         }
+        var counts = [Int]()
+        for track in video + meta {
+            let reader = try AVAssetReader(asset: output)
+            let samples = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+            reader.add(samples)
+            precondition(reader.startReading())
+            var count = 0
+            while let sample = samples.copyNextSampleBuffer() {
+                if CMSampleBufferGetTotalSampleSize(sample) > 0 {
+                    count += CMSampleBufferGetNumSamples(sample)
+                }
+            }
+            precondition(reader.status == .completed)
+            counts.append(count)
+        }
+        precondition(counts[0] == 120 && counts.dropFirst().sorted() == [1,120], "Muestras reales \(counts)")
         let src = CGImageSourceCreateWithURL(photo as CFURL, nil)!
         precondition(CGImageSourceGetType(src) as String? == "public.heic")
         let properties = CGImageSourceCopyPropertiesAtIndex(src, 0, nil)! as NSDictionary
