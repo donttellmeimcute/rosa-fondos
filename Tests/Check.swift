@@ -52,6 +52,7 @@ import ImageIO
             let refs = try await track.loadAssociatedTracks(ofType: .metadataReferent)
             precondition(refs.contains { $0.trackID == video[0].trackID }, "Falta referencia de \(track.trackID) a video")
         }
+        var marker = -1.0
         var counts = [Int]()
         for track in video + meta {
             let reader = try AVAssetReader(asset: output)
@@ -61,6 +62,10 @@ import ImageIO
             var count = 0
             while let sample = samples.copyNextSampleBuffer() {
                 if CMSampleBufferGetTotalSampleSize(sample) > 0 {
+                    if track.mediaType == .metadata && count == 0 {
+                        let t = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+                        if t > 0 { marker = t }
+                    }
                     count += CMSampleBufferGetNumSamples(sample)
                 }
             }
@@ -68,6 +73,22 @@ import ImageIO
             counts.append(count)
         }
         precondition(counts[0] == 120 && counts.dropFirst().sorted() == [1,120], "Muestras reales \(counts)")
+        precondition(abs(marker - 0.5) < 0.001, "Marca de foto incorrecta \(marker)")
+        let decoder = AVAssetImageGenerator(asset: output)
+        decoder.requestedTimeToleranceBefore = .zero
+        decoder.requestedTimeToleranceAfter = .zero
+        var levels = [Int]()
+        for index in [0, 8, 15, 18, 22, 26, 30, 90] {
+            let frame = try await decoder.image(at: CMTime(value: Int64(index), timescale: 60)).image
+            let ctx = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 1,
+                                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!
+            ctx.draw(frame, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            levels.append(Int(ctx.data!.load(as: UInt8.self)))
+        }
+        print("Niveles decodificados", levels)
+        precondition(abs(levels[0] - levels[6]) < 10 && levels[2] - levels[0] > 70 &&
+                     levels[3] - levels[6] > 55 && levels[3] > levels[4] && levels[4] > levels[5] &&
+                     levels[5] > levels[6] && levels[7] - levels[6] > 40, "Movimiento insuficiente \(levels)")
         let src = CGImageSourceCreateWithURL(photo as CFURL, nil)!
         precondition(CGImageSourceGetType(src) as String? == "public.heic")
         let properties = CGImageSourceCopyPropertiesAtIndex(src, 0, nil)! as NSDictionary

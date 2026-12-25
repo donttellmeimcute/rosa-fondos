@@ -12,7 +12,7 @@ struct ConversionError: LocalizedError {
 
 enum LiveMaker {
     static func save(source: URL, start: Double, seconds: Double, size: CGSize,
-                     anchor: CGFloat, stillOnly: Bool) async throws {
+                     anchor: CGFloat, stillOnly: Bool, boost: Bool) async throws {
         let permission = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard permission == .authorized || permission == .limited else {
             throw ConversionError("Permite añadir fotos en Ajustes para guardar tu fondo.")
@@ -23,7 +23,7 @@ enum LiveMaker {
         let photo = dir.appendingPathComponent(stillOnly ? "Rosa.jpg" : "Rosa.heic")
         let movie = dir.appendingPathComponent("Rosa.mov")
         try await render(source: source, start: start, seconds: seconds, size: size,
-                         anchor: anchor, stillOnly: stillOnly, photo: photo, movie: movie)
+                         anchor: anchor, stillOnly: stillOnly, photo: photo, movie: movie, boost: boost)
         try await PHPhotoLibrary.shared().performChanges {
             let request = PHAssetCreationRequest.forAsset()
             request.addResource(with: .photo, fileURL: photo, options: nil)
@@ -32,7 +32,7 @@ enum LiveMaker {
     }
 
     static func render(source: URL, start: Double, seconds: Double, size: CGSize,
-                       anchor: CGFloat, stillOnly: Bool, photo: URL, movie: URL) async throws {
+                       anchor: CGFloat, stillOnly: Bool, photo: URL, movie: URL, boost: Bool = true) async throws {
         let original = AVURLAsset(url: source)
         guard let input = try await original.loadTracks(withMediaType: .video).first else {
             throw ConversionError("No hay una pista de video utilizable.")
@@ -50,9 +50,31 @@ enum LiveMaker {
             throw ConversionError("No se pudo preparar el fragmento.")
         }
         let segment = CMTimeRange(start: time, duration: CMTime(seconds: length, preferredTimescale: 600))
-        try track.insertTimeRange(segment, of: input, at: .zero)
         let range = CMTimeRange(start: .zero, duration: CMTime(value: 1200, timescale: 600))
-        track.scaleTimeRange(CMTimeRange(start: .zero, duration: segment.duration), toDuration: range.duration)
+        if boost && !stillOnly {
+            // RosaTiming sitúa la foto clave en 0,5 s. Llegamos a ella de vuelta
+            // al primer fotograma y luego reproducimos el fragmento completo.
+            let quarter = CMTime(value: 150, timescale: 600)
+            try track.insertTimeRange(segment, of: input, at: .zero)
+            track.scaleTimeRange(CMTimeRange(start: .zero, duration: segment.duration), toDuration: quarter)
+            // Cada corte ocupa un fotograma de salida. El lector decodifica
+            // los cortes sin guardar en memoria una copia del clip completo.
+            for i in 0..<15 {
+                let offset = segment.duration.value * Int64(15 - i) / 16
+                let span = CMTime(value: segment.duration.value / 16, timescale: 600)
+                let slice = CMTimeRange(start: time + CMTime(value: offset, timescale: 600), duration: span)
+                let at = CMTime(value: Int64(150 + 10 * i), timescale: 600)
+                try track.insertTimeRange(slice, of: input, at: at)
+                track.scaleTimeRange(CMTimeRange(start: at, duration: span),
+                                     toDuration: CMTime(value: 10, timescale: 600))
+            }
+            let key = CMTime(value: 300, timescale: 600)
+            try track.insertTimeRange(segment, of: input, at: key)
+            track.scaleTimeRange(CMTimeRange(start: key, duration: segment.duration), toDuration: range.duration - key)
+        } else {
+            try track.insertTimeRange(segment, of: input, at: .zero)
+            track.scaleTimeRange(CMTimeRange(start: .zero, duration: segment.duration), toDuration: range.duration)
+        }
         let natural = try await input.load(.naturalSize)
         let orientation = try await input.load(.preferredTransform)
         let rect = CGRect(origin: .zero, size: natural).applying(orientation).standardized
