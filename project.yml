@@ -13,6 +13,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.donttellmeimcute.rosafondos
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         INFOPLIST_KEY_CFBundleDisplayName: Rosa Fondos
         INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: Guarda en Fotos el fondo que creaste con tu video.
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
@@ -28,4 +29,3 @@ schemes:
     build:
       targets:
         RosaFondos: all
-
