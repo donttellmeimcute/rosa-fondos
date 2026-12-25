@@ -23,7 +23,7 @@ jobs:
           mkdir -p Payload
           ditto "$RUNNER_TEMP/build/Build/Products/Release-iphoneos/RosaFondos.app" Payload/RosaFondos.app
           ditto -c -k --keepParent Payload RosaFondos-unsigned.ipa
-      - name: Verificar el par JPEG y MOV
+      - name: Verificar los enlaces de movimiento, HEIC y HEVC
         run: |
           swiftc -parse-as-library -target x86_64-apple-macosx14.0 App/LiveMaker.swift Tests/Check.swift -o App/Check
           App/Check

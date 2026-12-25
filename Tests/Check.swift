@@ -34,7 +34,7 @@ import ImageIO
         input.markAsFinished()
         await writer.finishWriting()
         precondition(writer.status == .completed)
-        let photo = dir.appendingPathComponent("photo.jpg")
+        let photo = dir.appendingPathComponent("photo.heic")
         let movie = dir.appendingPathComponent("paired.mov")
         try await LiveMaker.render(source: source, start: 0.25, seconds: 1.05,
             size: CGSize(width: 1080, height: 2340), anchor: 0.5, stillOnly: false, photo: photo, movie: movie)
@@ -42,8 +42,18 @@ import ImageIO
         let meta = try await output.loadTracks(withMediaType: .metadata)
         let video = try await output.loadTracks(withMediaType: .video)
         let duration = try await output.load(.duration)
-        precondition(meta.count == 2 && video.count == 1 && abs(duration.seconds - 1.05) < 0.02)
+        precondition(meta.count == 2 && video.count == 1 && abs(duration.seconds - 2.0) < 0.001)
+        let formats = try await video[0].load(.formatDescriptions)
+        let rate = try await video[0].load(.nominalFrameRate)
+        let scale = try await video[0].load(.naturalTimeScale)
+        precondition(CMFormatDescriptionGetMediaSubType(formats[0]) == kCMVideoCodecType_HEVC)
+        precondition(abs(rate - 60) < 0.01 && scale == 600)
+        for track in meta {
+            let refs = try await track.loadAssociatedTracks(ofType: .metadataReferent)
+            precondition(refs.contains { $0.trackID == video[0].trackID })
+        }
         let src = CGImageSourceCreateWithURL(photo as CFURL, nil)!
+        precondition(CGImageSourceGetType(src) as String? == "public.heic")
         let properties = CGImageSourceCopyPropertiesAtIndex(src, 0, nil)! as NSDictionary
         let maker = properties[kCGImagePropertyMakerAppleDictionary] as? NSDictionary
         let id = maker?["17"] as? String

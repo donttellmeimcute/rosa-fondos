@@ -75,7 +75,7 @@ struct Editor: View {
     @State private var busy = false
     @State private var message = ""
     @State private var help = false
-    private var length: Double { min(duration, 1.05) }
+    private var length: Double { min(duration, 2.0) }
     private let pink = Color(red: 0.78, green: 0.13, blue: 0.39)
     var body: some View {
         NavigationStack {
@@ -132,7 +132,7 @@ struct Editor: View {
                         Button("Guardar solo la portada") { export(url, still: true) }
                     }
                     DisclosureGroup("Cómo usar el fondo", isExpanded: $help) {
-                        Text("En Ajustes → Fondo de pantalla, añade un fondo desde Fotos. Elige la Live Photo y activa el movimiento si está disponible. Se anima al despertar la pantalla bloqueada. Apple decide qué clips son compatibles. Si no aparece la opción, prueba con un movimiento más suave o elige la imagen fija.")
+                        Text("En Ajustes → Fondo de pantalla, añade un fondo desde Fotos. Elige la Live Photo y activa el movimiento si está disponible. Se anima al despertar la pantalla bloqueada. Apple decide qué clips son compatibles. Si el movimiento no está disponible, abre la Live Photo en Fotos, pulsa Editar → Live y elige un fotograma cercano como foto clave. Guarda los cambios y prueba de nuevo.")
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 10)
                     }
                     Text("Procesado en tu dispositivo · Sin sonido").font(.footnote).foregroundStyle(.secondary)
@@ -194,7 +194,7 @@ struct Editor: View {
             do {
                 try await LiveMaker.save(source: source, start: start, seconds: length,
                                          size: target.pixels, anchor: anchor, stillOnly: still)
-                message = still ? "Imagen guardada en Fotos." : "Live Photo guardada en Fotos."
+                message = still ? "Imagen guardada en Fotos." : "Live Photo guardada en Fotos. Selecciona la copia nueva al cambiar el fondo."
                 help = true
             } catch { message = error.localizedDescription }
         }

@@ -1,6 +1,7 @@
 import AVFoundation
 import Photos
 import ImageIO
+import VideoToolbox
 import UniformTypeIdentifiers
 import Foundation
 
@@ -19,7 +20,7 @@ enum LiveMaker {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let photo = dir.appendingPathComponent("Rosa.jpg")
+        let photo = dir.appendingPathComponent(stillOnly ? "Rosa.jpg" : "Rosa.heic")
         let movie = dir.appendingPathComponent("Rosa.mov")
         try await render(source: source, start: start, seconds: seconds, size: size,
                          anchor: anchor, stillOnly: stillOnly, photo: photo, movie: movie)
@@ -50,7 +51,7 @@ enum LiveMaker {
         }
         let segment = CMTimeRange(start: time, duration: CMTime(seconds: length, preferredTimescale: 600))
         try track.insertTimeRange(segment, of: input, at: .zero)
-        let range = CMTimeRange(start: .zero, duration: CMTime(value: 630, timescale: 600))
+        let range = CMTimeRange(start: .zero, duration: CMTime(value: 1200, timescale: 600))
         track.scaleTimeRange(CMTimeRange(start: .zero, duration: segment.duration), toDuration: range.duration)
         let natural = try await input.load(.naturalSize)
         let orientation = try await input.load(.preferredTransform)
@@ -70,13 +71,20 @@ enum LiveMaker {
         composition.instructions = [instruction]
         composition.renderSize = size
         composition.frameDuration = CMTime(value: 1, timescale: 60)
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.videoComposition = composition
+        // La portada de la Live Photo se obtiene del video ya codificado.
+        let generator: AVAssetImageGenerator
+        if stillOnly {
+            generator = AVAssetImageGenerator(asset: asset)
+            generator.videoComposition = composition
+        } else {
+            try await encode(asset, track, range, composition, movie, identifier)
+            generator = AVAssetImageGenerator(asset: AVURLAsset(url: movie))
+        }
         generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = .zero
-        let middle = CMTime(value: 300, timescale: 600)
-        let frame = try await generator.image(at: middle).image
-        guard let dest = CGImageDestinationCreateWithURL(photo as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else {
+        let frame = try await generator.image(at: .zero).image
+        let imageType = stillOnly ? UTType.jpeg : UTType.heic
+        guard let dest = CGImageDestinationCreateWithURL(photo as CFURL, imageType.identifier as CFString, 1, nil) else {
             throw ConversionError("No se pudo crear la imagen.")
         }
         var properties: [String: Any] = [kCGImageDestinationLossyCompressionQuality as String: 0.97]
@@ -84,7 +92,12 @@ enum LiveMaker {
         CGImageDestinationAddImage(dest, frame, properties as CFDictionary)
         guard CGImageDestinationFinalize(dest) else { throw ConversionError("No se pudo guardar la imagen.") }
         if !stillOnly {
-            try await encode(asset, track, range, composition, movie, identifier)
+            guard let src = CGImageSourceCreateWithURL(photo as CFURL, nil),
+                  let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any],
+                  let apple = props[kCGImagePropertyMakerAppleDictionary as String] as? [String: Any],
+                  apple["17"] as? String == identifier else {
+                throw ConversionError("No se pudo vincular la portada al video.")
+            }
         }
     }
 
@@ -102,11 +115,18 @@ enum LiveMaker {
         tag.value = identifier as NSString
         writer.metadata = [tag]
         let video = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoCodecKey: AVVideoCodecType.hevc,
             AVVideoWidthKey: Int(composition.renderSize.width),
             AVVideoHeightKey: Int(composition.renderSize.height),
-            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 12000000]
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: 12000000,
+                AVVideoProfileLevelKey: kVTProfileLevel_HEVC_Main_AutoLevel,
+                AVVideoExpectedSourceFrameRateKey: 60,
+                AVVideoAllowFrameReorderingKey: false
+            ]
         ])
+        video.mediaTimeScale = 600
+        writer.movieTimeScale = 600
         guard let timingURL = Bundle.main.url(forResource: "RosaTiming", withExtension: "mov"),
               reader.canAdd(output), writer.canAdd(video) else {
             throw ConversionError("Faltan los datos de movimiento.")
@@ -128,6 +148,11 @@ enum LiveMaker {
             }
             timingReader.add(source)
             writer.add(sink)
+            let referent = AVAssetTrack.AssociationType.metadataReferent.rawValue
+            guard sink.canAddTrackAssociation(withTrackOf: video, type: referent) else {
+                throw ConversionError("No se pudo vincular el movimiento a la pista de video.")
+            }
+            sink.addTrackAssociation(withTrackOf: video, type: referent)
             streams.append((source, sink))
         }
         guard writer.startWriting(), reader.startReading(), timingReader.startReading() else {
@@ -159,7 +184,7 @@ enum LiveMaker {
             if progressed { deadline = Date().addingTimeInterval(20) }
             else { try await Task.sleep(nanoseconds: 5_000_000) }
         }
-        guard reader.status == .completed, timingReader.status == .completed, !counts.contains(0) else {
+        guard reader.status == .completed, timingReader.status == .completed, counts[0] == 120, counts.dropFirst().sorted() == [1, 120] else {
             writer.cancelWriting()
             throw reader.error ?? timingReader.error ?? ConversionError("No se pudo leer el fragmento.")
         }
