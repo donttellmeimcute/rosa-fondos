@@ -1,0 +1,19 @@
+# Rosa Fondos
+
+App SwiftUI para iPhone y iPad con iOS o iPadOS 17 en adelante. Procesa en el dispositivo el video elegido con el selector de Fotos. Permite seleccionar hasta tres segundos, ajustar el encuadre, previsualizar y guardar una Live Photo sin sonido o el fotograma central. El video original se conserva intacto.
+
+## Instalación
+
+Abre RosaFondos.xcodeproj en Xcode, selecciona tu equipo en Signing & Capabilities y ejecuta la app en tu iPhone o iPad. Si trabajas desde el repositorio, genera primero el proyecto con `xcodegen generate` en la raíz. La compilación de GitHub Actions verifica el destino iOS sin firmar.
+
+## Uso
+
+Elige un video, selecciona el formato y ajusta el fragmento. Pulsa **Guardar Live Photo** y permite añadir el resultado a Fotos. En Ajustes → Fondo de pantalla, añade un fondo nuevo desde Fotos y elige el resultado. Activa el movimiento si el sistema lo ofrece. El dispositivo decide si la Live Photo admite ese efecto. Una Live Photo reproducible en Fotos puede quedar estática como fondo.
+
+La animación se reproduce al despertar la pantalla bloqueada en dispositivos compatibles. La pantalla de inicio utiliza una imagen fija. La app no cambia tus ajustes por sí sola.
+
+[Guía de Apple para iPhone](https://support.apple.com/es-mx/120734) · [Guía de Apple para iPad](https://support.apple.com/guide/ipad/create-a-custom-lock-screen-ipad782d4de8/ipados)
+
+## Prueba en dispositivo
+
+Comprueba un video horizontal y uno vertical, un clip corto y otro de más de tres segundos. Verifica el inicio elegido, la portada, el encuadre, la reproducción en Fotos y si aparece el botón de movimiento al elegir el fondo. Deniega el permiso para añadir fotos y comprueba que la app explica cómo activarlo.

@@ -1,0 +1,29 @@
+name: RosaFondos
+options:
+  bundleIdPrefix: com.donttellmeimcute
+  deploymentTarget:
+    iOS: '17.0'
+targets:
+  RosaFondos:
+    type: application
+    platform: iOS
+    sources: [App]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.donttellmeimcute.rosafondos
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Rosa Fondos
+        INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: Guarda en Fotos el fondo que creaste con tu video.
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortraitUpsideDown
+        MARKETING_VERSION: 1.0.0
+        CURRENT_PROJECT_VERSION: 1
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Automatic
+schemes:
+  RosaFondos:
+    build:
+      targets:
+        RosaFondos: all
